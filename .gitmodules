@@ -1,0 +1,3 @@
+[submodule "tests/xpsdk"]
+	path = tests/xpsdk
+	url = https://github.com/X-Plane/xpsdk.git

@@ -1,0 +1,180 @@
+name: CI
+
+on:
+  push:
+    branches: [master, dev]
+  pull_request:
+    branches: [master, dev]
+
+jobs:
+  unix-matrix:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux GCC (C++11 & C++17)
+            os: ubuntu-latest
+            cxx: g++
+            plat_flags: -DAPL=0 -DIBM=0 -DLIN=1
+          - name: Linux Clang (C++11 & C++17)
+            os: ubuntu-latest
+            cxx: clang++
+            plat_flags: -DAPL=0 -DIBM=0 -DLIN=1
+          - name: macOS Clang (C++11 & C++17)
+            os: macos-latest
+            cxx: clang++
+            plat_flags: -DAPL=1 -DIBM=0 -DLIN=0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Compile-time ABI Parity & Macro Collision Matrix (5 configs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="tests/xpsdk/CHeaders/XPLM"
+          WARN="-Wall -Wextra -Wpedantic -Wshadow -Wunused-parameter -Wsign-conversion -Wfloat-equal -Werror"
+          CXX="${{ matrix.cxx }}"
+          PLAT="${{ matrix.plat_flags }}"
+
+          echo "=== 1. Minimal XPLM301 C++11 ==="
+          $CXX -std=c++11 $PLAT $WARN -I. -I"$SDK" -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 \
+            -DTEST_PREINCLUDE_SDK4_HEADERS -c tests/test_dyna_xplm.cpp -o build_m1.o
+
+          echo "=== 2. FlyWithLua-style (-DXPLM200..400, C++17) ==="
+          $CXX -std=c++17 $PLAT $WARN -I. -I"$SDK" -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 -DXPLM302=1 -DXPLM303=1 -DXPLM400=1 \
+            -DTEST_PREINCLUDE_SDK4_HEADERS -c tests/test_dyna_xplm.cpp -o build_m2.o
+
+          echo "=== 3. ABC-style (-DXPLM200..430 + using std + min/max macros) ==="
+          $CXX -std=c++17 $PLAT $WARN -I. -I"$SDK" -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 -DXPLM303=1 -DXPLM400=1 -DXPLM410=1 -DXPLM420=1 -DXPLM430=1 \
+            -DTEST_PREINCLUDE_SDK4_HEADERS -DTEST_USING_STD -DTEST_SIMULATE_WINDOWS_MINMAX -c tests/test_dyna_xplm.cpp -o build_m3.o
+
+          echo "=== 4. Full SDK 440 ABI Parity (22 static_asserts, C++11 & C++17) ==="
+          $CXX -std=c++11 $PLAT $WARN -I. -I"$SDK" -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 -DXPLM303=1 -DXPLM400=1 -DXPLM410=1 -DXPLM420=1 -DXPLM430=1 -DXPLM440=1 \
+            -DTEST_PREINCLUDE_SDK4_HEADERS -c tests/test_dyna_xplm.cpp -o build_m4_11.o
+          $CXX -std=c++17 $PLAT $WARN -I. -I"$SDK" -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 -DXPLM303=1 -DXPLM400=1 -DXPLM410=1 -DXPLM420=1 -DXPLM430=1 -DXPLM440=1 \
+            -DTEST_PREINCLUDE_SDK4_HEADERS -c tests/test_dyna_xplm.cpp -o build_m4_17.o
+
+          echo "=== 5. DYNAXPLM_NO_SHORT_NAMESPACE check ==="
+          $CXX -std=c++17 $PLAT $WARN -I. -I"$SDK" -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 \
+            -DDYNAXPLM_NO_SHORT_NAMESPACE -x c++ -fsyntax-only - <<'EOF'
+          #include "DynaXPLM.h"
+          int dyna = 42;
+          int f() { return dyna + DynaXPLM::XPLMVersion(); }
+          EOF
+
+      - name: Verify Zero XPLM301+ Hard Imports (nm -u proof)
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMPORTS=$(nm -u build_m1.o build_m2.o build_m3.o build_m4_17.o | grep -i xplm | sed 's/^[[:space:]]*U[[:space:]]*//; s/^_//' | sort -u)
+          echo "$IMPORTS"
+          BAD=$(echo "$IMPORTS" | grep -Ev '^(XPLMFindSymbol|XPLMGetVersions|XPLMFindDataRef|XPLMGetDatai)$' || true)
+          if [ -n "$BAD" ]; then
+            echo "ERROR: Unexpected hard XPLM imports found:"
+            echo "$BAD"
+            exit 1
+          fi
+          echo "nm -u proof PASSED (only 4 XP10 baseline symbols imported)."
+
+      - name: Mock-Runtime Unit Tests (Simulated Hosts 301 / 400 / 420 / 440b2 / 440-r2)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="tests/xpsdk/CHeaders/XPLM"
+          WARN="-Wall -Wextra -Wpedantic -Wshadow -Wunused-parameter -Wsign-conversion -Wfloat-equal -Werror"
+          CXX="${{ matrix.cxx }}"
+          PLAT="${{ matrix.plat_flags }}"
+
+          for cfg in "301:115500" "400:120000" "420:121400" "440:124412" "440:124415"; do
+            VER="${cfg%%:*}"
+            INT="${cfg##*:}"
+            echo "=== Running mock runtime: XPLM=$VER internal=$INT ==="
+            $CXX -std=c++17 $PLAT $WARN -I. -I"$SDK" -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 -DXPLM400=1 \
+              -DTEST_MOCK_RUNTIME -DMOCK_XPLM_VER=$VER -DMOCK_XP_INTERNAL=$INT \
+              tests/test_dyna_xplm.cpp -o mock_test
+            ./mock_test
+          done
+
+      - name: CMake INTERFACE Target Smoke Test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/dyna_cmake_consumer
+          cat > /tmp/dyna_cmake_consumer/CMakeLists.txt <<EOF
+          cmake_minimum_required(VERSION 3.12)
+          project(DynaConsumer LANGUAGES CXX)
+          add_subdirectory("${PWD}" "${PWD}/build_cmake_sub")
+          add_executable(consumer main.cpp)
+          target_link_libraries(consumer PRIVATE DynaXPLM::DynaXPLM)
+          target_include_directories(consumer PRIVATE "${PWD}/tests/xpsdk/CHeaders/XPLM")
+          target_compile_definitions(consumer PRIVATE ${{ matrix.plat_flags }} XPLM200=1 XPLM210=1 XPLM300=1 XPLM301=1 TEST_MOCK_RUNTIME MOCK_XPLM_VER=440 MOCK_XP_INTERNAL=124415)
+          EOF
+          cp tests/test_dyna_xplm.cpp /tmp/dyna_cmake_consumer/main.cpp
+          cmake -S /tmp/dyna_cmake_consumer -B /tmp/dyna_cmake_consumer/build -DCMAKE_CXX_COMPILER="${{ matrix.cxx }}"
+          cmake --build /tmp/dyna_cmake_consumer/build
+          /tmp/dyna_cmake_consumer/build/consumer
+
+  windows-msvc:
+    name: Windows MSVC (/W4 /WX)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Compile ABI Parity & Run Mock-Runtime Tests (MSVC)
+        shell: cmd
+        run: |
+          set SDK=tests\xpsdk\CHeaders\XPLM
+          set COMMON=/nologo /EHsc /W4 /WX /DAPL=0 /DIBM=1 /DLIN=0 /I. /I%SDK%
+
+          echo === 1. Minimal XPLM301 ===
+          cl %COMMON% /DXPLM200=1 /DXPLM210=1 /DXPLM300=1 /DXPLM301=1 /DTEST_PREINCLUDE_SDK4_HEADERS /c tests\test_dyna_xplm.cpp /Fobuild_m1.obj || exit /b 1
+
+          echo === 2. Full SDK 440 ABI Parity (22 static_asserts) ===
+          cl %COMMON% /DXPLM200=1 /DXPLM210=1 /DXPLM300=1 /DXPLM301=1 /DXPLM303=1 /DXPLM400=1 /DXPLM410=1 /DXPLM420=1 /DXPLM430=1 /DXPLM440=1 /DTEST_PREINCLUDE_SDK4_HEADERS /DTEST_USING_STD /DTEST_SIMULATE_WINDOWS_MINMAX /c tests\test_dyna_xplm.cpp /Fobuild_m4.obj || exit /b 1
+
+          echo === 3. Mock-Runtime Unit Tests (301 / 400 / 420 / 440b2 / 440-r2) ===
+          for %%c in ("301 115500" "400 120000" "420 121400" "440 124412" "440 124415") do (
+            for /f "tokens=1,2" %%a in (%%c) do (
+              echo --- MSVC Mock XPLM=%%a internal=%%b ---
+              cl %COMMON% /DXPLM=1 /DXPLM200=1 /DXPLM210=1 /DXPLM300=1 /DXPLM301=1 /DXPLM400=1 /DTEST_MOCK_RUNTIME /DMOCK_XPLM_VER=%%a /DMOCK_XP_INTERNAL=%%b tests\test_dyna_xplm.cpp /Femock_test.exe || exit /b 1
+              mock_test.exe || exit /b 1
+            )
+          )
+
+  windows-mingw:
+    name: Windows MinGW-w64 (GCC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Compile ABI Parity & Run Mock-Runtime Tests (MinGW-w64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="tests/xpsdk/CHeaders/XPLM"
+          WARN="-Wall -Wextra -Wpedantic -Wshadow -Wunused-parameter -Wsign-conversion -Wfloat-equal -Werror"
+          PLAT="-DAPL=0 -DIBM=1 -DLIN=0"
+
+          g++ -std=c++11 $PLAT $WARN -I. -I"$SDK" -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 -DXPLM303=1 -DXPLM400=1 -DXPLM410=1 -DXPLM420=1 -DXPLM430=1 -DXPLM440=1 \
+            -DTEST_PREINCLUDE_SDK4_HEADERS -DTEST_USING_STD -DTEST_SIMULATE_WINDOWS_MINMAX -c tests/test_dyna_xplm.cpp -o build_mingw.o
+
+          for cfg in "301:115500" "400:120000" "420:121400" "440:124412" "440:124415"; do
+            VER="${cfg%%:*}"
+            INT="${cfg##*:}"
+            echo "--- MinGW Mock XPLM=$VER internal=$INT ---"
+            g++ -std=c++17 $PLAT $WARN -I. -I"$SDK" -DXPLM=1 -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 -DXPLM400=1 \
+              -DTEST_MOCK_RUNTIME -DMOCK_XPLM_VER=$VER -DMOCK_XP_INTERNAL=$INT \
+              tests/test_dyna_xplm.cpp -o mock_test.exe
+            ./mock_test.exe
+          done
