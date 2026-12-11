@@ -145,7 +145,7 @@ jobs:
           for %%c in ("301 115500" "400 120000" "420 121400" "440 124412" "440 124415") do (
             for /f "tokens=1,2" %%a in (%%c) do (
               echo --- MSVC Mock XPLM=%%a internal=%%b ---
-              cl %COMMON% /DXPLM=1 /DXPLM200=1 /DXPLM210=1 /DXPLM300=1 /DXPLM301=1 /DXPLM400=1 /DTEST_MOCK_RUNTIME /DMOCK_XPLM_VER=%%a /DMOCK_XP_INTERNAL=%%b tests\test_dyna_xplm.cpp /Femock_test.exe || exit /b 1
+              cl %COMMON% /DXPLM200=1 /DXPLM210=1 /DXPLM300=1 /DXPLM301=1 /DXPLM400=1 /DTEST_MOCK_RUNTIME /DMOCK_XPLM_VER=%%a /DMOCK_XP_INTERNAL=%%b tests\test_dyna_xplm.cpp /Femock_test.exe || exit /b 1
               mock_test.exe || exit /b 1
             )
           )
@@ -173,7 +173,7 @@ jobs:
             VER="${cfg%%:*}"
             INT="${cfg##*:}"
             echo "--- MinGW Mock XPLM=$VER internal=$INT ---"
-            g++ -std=c++17 $PLAT $WARN -I. -I"$SDK" -DXPLM=1 -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 -DXPLM400=1 \
+            g++ -std=c++17 $PLAT $WARN -I. -I"$SDK" -DXPLM200=1 -DXPLM210=1 -DXPLM300=1 -DXPLM301=1 -DXPLM400=1 \
               -DTEST_MOCK_RUNTIME -DMOCK_XPLM_VER=$VER -DMOCK_XP_INTERNAL=$INT \
               tests/test_dyna_xplm.cpp -o mock_test.exe
             ./mock_test.exe

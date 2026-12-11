@@ -34,6 +34,15 @@
 using namespace std;
 #endif
 
+#if defined(TEST_MOCK_RUNTIME) && defined(IBM) && IBM
+// Override XPLM_API to empty in the standalone mock-runtime executable so our
+// local extern "C" stub symbols link without __declspec(dllimport) mismatch
+// (without defining XPLM=1, which triggers internal #include "fmod.hpp").
+#include "XPLMDefs.h"
+#undef XPLM_API
+#define XPLM_API
+#endif
+
 #if defined(TEST_PREINCLUDE_SDK4_HEADERS)
 #include "XPLMDataAccess.h"
 #include "XPLMDisplay.h"
