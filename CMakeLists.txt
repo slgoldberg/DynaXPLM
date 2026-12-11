@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.12)
-project(DynaXPLM VERSION 0.1.0 LANGUAGES CXX)
+project(DynaXPLM VERSION 1.0.0 LANGUAGES CXX)
 
 add_library(DynaXPLM INTERFACE)
 add_library(DynaXPLM::DynaXPLM ALIAS DynaXPLM)
