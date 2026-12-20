@@ -180,6 +180,10 @@ int TestDynaXPLMAllModules() {
     if (dyna::Has440() && dyna::Has_XPLMGetProLicenseStatus()) {
         score += dyna::XPLMGetProLicenseStatus();
     }
+    if (dyna::Has440() && dyna::Has_XPLMReturnString()) {
+        const char* ret = dyna::XPLMReturnString("{\"ok\":true}");
+        score += (ret != nullptr) ? 1 : 0;
+    }
     if (dyna::Has440() && dyna::Has_XPLMGetModifierKeys()) {
         score += static_cast<int>(dyna::XPLMGetModifierKeys());
     }
@@ -252,6 +256,10 @@ static void* Mock_XPLMCreateTexture(const unsigned char* /*rgba*/, int /*w*/, in
 
 static void Mock_XPLMDrawCalls(const dyna::XPLMMesh_t* /*m*/, int /*c*/, const dyna::XPLMDrawCall_t* /*d*/) {}
 
+static const char* Mock_XPLMReturnString(const char* inString) {
+    return inString;
+}
+
 template <typename FnPtr>
 static void* ToVoidPtr(FnPtr fn) {
     void* p = nullptr;
@@ -298,6 +306,8 @@ void* XPLMFindSymbol(const char* inString) {
             return ToVoidPtr(&Mock_XPLMCreateTexture);
         if (std::strcmp(inString, "XPLMDrawCalls") == 0)
             return ToVoidPtr(&Mock_XPLMDrawCalls);
+        if (std::strcmp(inString, "XPLMReturnString") == 0)
+            return ToVoidPtr(&Mock_XPLMReturnString);
     }
     return nullptr;
 }
@@ -367,16 +377,21 @@ int main() {
         ? static_cast<int>(sizeof(dyna::XPLMCustomizeAvionics_t_440))
         : static_cast<int>(sizeof(dyna::XPLMCustomizeAvionics_t_410))));
 
-    // Verify XPLM 440 self-reload & SafePanelGraphics beta-version gate (> 124412)
+    // Verify XPLM 440 self-reload, XPLMReturnString & SafePanelGraphics beta-version gate (> 124412)
     if (MOCK_XPLM_VER >= 440) {
         assert(dyna::Has_XPLMReloadThisPlugin());
         dyna::XPLMReloadThisPlugin(1);
         assert(s_mockReloadArg == 1);
+        assert(dyna::Has_XPLMReturnString());
+        const char* ret = dyna::XPLMReturnString("{\"alt_ft\":1234}");
+        assert(ret != nullptr && std::strcmp(ret, "{\"alt_ft\":1234}") == 0);
         assert(dyna::HasSafePanelGraphics() == (MOCK_XP_INTERNAL > 124412));
     } else {
         assert(!dyna::Has_XPLMReloadThisPlugin());
         dyna::XPLMReloadThisPlugin(1);
         assert(s_mockReloadArg == -1);
+        assert(!dyna::Has_XPLMReturnString());
+        assert(dyna::XPLMReturnString("{\"alt_ft\":1234}") == nullptr);
         assert(!dyna::HasSafePanelGraphics());
     }
 
